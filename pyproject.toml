@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ledger-service"
+version = "0.1.0"
+description = "A double-entry payments ledger with idempotent APIs, holds, a transactional outbox and signed webhooks."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "psycopg[binary,pool]>=3.2",
+  "redis>=5.0",
+  "httpx>=0.27",
+  "prometheus-client>=0.20",
+  "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "hypothesis>=6.100"]
+
+[project.scripts]
+ledger = "ledger.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ledger*"]
+
+[tool.setuptools.package-data]
+ledger = ["migrations/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: longer concurrency and property tests"]
