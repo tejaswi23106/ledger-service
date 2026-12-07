@@ -26,6 +26,11 @@ services:
       DATABASE_URL: postgresql://ledger:ledger@postgres:5432/ledger
       REDIS_URL: redis://redis:6379/0
       LOCK_STRATEGY: ${LOCK_STRATEGY:-pessimistic}
+      DB_POOL_MAX: ${DB_POOL_MAX:-20}
+      # Per-merchant limits. Raise them for load tests, or the limiter (correctly) refuses the load:
+      #   RATE_LIMIT_CAPACITY=100000 RATE_LIMIT_REFILL_PER_SEC=100000 docker compose up -d api
+      RATE_LIMIT_CAPACITY: ${RATE_LIMIT_CAPACITY:-100}
+      RATE_LIMIT_REFILL_PER_SEC: ${RATE_LIMIT_REFILL_PER_SEC:-50}
     ports: ["8000:8000"]
     depends_on:
       postgres: {condition: service_healthy}

@@ -29,6 +29,8 @@ class Settings:
 
     db_pool_min: int = field(default_factory=lambda: _int("DB_POOL_MIN", 2))
     db_pool_max: int = field(default_factory=lambda: _int("DB_POOL_MAX", 20))
+    # How long a request waits for a free connection before getting 503 (backpressure).
+    db_pool_timeout_seconds: float = field(default_factory=lambda: _float("DB_POOL_TIMEOUT_SECONDS", 5))
 
     # pessimistic: SELECT ... FOR UPDATE on both balance rows (in account-id order)
     # optimistic:  read, then UPDATE ... WHERE version = n; retry the transaction on conflict

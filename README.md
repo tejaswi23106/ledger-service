@@ -134,16 +134,68 @@ goes to `bench/results/`.
 
 ### Results
 
-*Fill in from your own runs. Machine: CPU, RAM, disk, OS, Postgres version, date.*
+*Machine: 12th Gen Intel Core i5-1235U (10 cores / 12 threads), 8 GB RAM, Windows 11 + WSL2 (Ubuntu) +
+Docker Desktop, PostgreSQL 16 in Docker, 7 Dec 2026. Absolute numbers include WSL2 and Docker virtualization
+overhead (every commit is fsynced to a virtual disk), so compare rows with each other rather than reading the
+raw values as production figures.*
 
-| Measurement | Result |
-|---|---|
-| Hot account, pessimistic: throughput / p99 | |
-| Hot account, optimistic: throughput / p99 / retries | |
-| 50 accounts, pessimistic vs optimistic throughput | |
-| Page at depth 900k: OFFSET vs keyset | |
-| API at R req/s: p50 / p95 / p99 | |
-| Replay vs fresh transfer p50 | |
+**Locking strategy** (`bench/lock_bench.py`; 16 concurrent writers, 4,000 transfers per run, median of 3 runs)
+
+| Measurement | Pessimistic | Optimistic |
+|---|---|---|
+| One hot account: throughput | **159.8 transfers/s** | 25.4 transfers/s |
+| One hot account: p50 / p99 latency | 94 ms / 297 ms | 82 ms / 1,561 ms |
+| One hot account: requests that gave up | 0 | 694 of 4,000 (17%), after 27,745 retries |
+| 50 accounts: throughput | **114.8 transfers/s** | 71.8 transfers/s (1,767 retries) |
+
+**Pagination** (`bench/pagination_bench.py`; one account with 1,000,000 entries, 50 per page, median of 15 runs)
+
+| Page depth | OFFSET | Keyset |
+|---|---|---|
+| 1,000 | 12.3 ms | 2.1 ms |
+| 100,000 | 91.5 ms | 3.4 ms |
+| 500,000 | 278.0 ms | 4.3 ms |
+| 900,000 | 296.8 ms | **1.3 ms** |
+
+### What the results show
+
+- **Under contention, row locks beat optimistic retries.** With every writer on one account, nearly every
+  optimistic attempt collides and retries; 17% of requests exhausted their retries and the p99 latency rose
+  to 1.56 s. Row locks queue requests instead, so all 4,000 succeeded at 6.3x the throughput.
+- **OFFSET cost grows with depth; keyset cost doesn't.** `EXPLAIN ANALYZE` at depth 900,000 shows OFFSET
+  scanning 900,050 rows to return 50 (422 ms), while keyset seeks with `Index Cond: (id < ...)` and reads
+  exactly 50 rows (0.065 ms).
+- **Open question:** with row locks, 50 accounts ran slower than one hot account, the opposite of what
+  locking alone predicts. Likely causes are commit (fsync) latency in the virtualized environment and
+  run-to-run noise; still to be confirmed with repeated runs.
+- **Caveat on the pagination data:** the benchmark gives one account ~98% of all rows, so PostgreSQL chose
+  the primary-key index with a filter instead of the `(account_id, id)` index. A realistic many-account
+  dataset is the next experiment, to confirm the composite index is used when it matters.
+
+API load tests (k6) are still to be run; see `bench/k6/transfers.js` for the setup.
+
+## A bug found by load testing
+
+The first k6 run collapsed: stretches where no request completed, then bursts of failures, with
+median latency at 30 s. The API log showed `PoolTimeout: couldn't get a connection after 30.00 sec`.
+
+**Cause.** The database connection was borrowed in a FastAPI dependency, so a request used the shared
+worker-thread pool in several separate steps (borrow, authenticate, run, return). Under load, every
+worker thread was taken by new requests waiting to *borrow* a connection, while the requests *holding*
+the connections waited for a free thread to finish and return them. Nothing moved until the 30-second
+pool timeout broke the jam.
+
+**Fix.** Borrow, use and return the connection inside one synchronous function, so a request holding
+a connection is always running. Waits for a connection are capped at 5 s and answered with
+`503 overloaded` + `Retry-After`, so a saturated server sheds load quickly instead of hanging.
+
+| 2-connection pool, 300 concurrent clients, 900 transfers | Before | After |
+|---|---|---|
+| Succeeded | 95 | 900 |
+| Timed out or failed | 805 | 0 |
+| Total time | 183 s | 9.5 s |
+
+`tests/test_load.py` reproduces the original failure (it fails against the old code) and guards against it.
 
 ## Design decisions and trade-offs
 

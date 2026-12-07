@@ -12,6 +12,7 @@ TRANSFER_RETRIES = Counter("ledger_transfer_retries_total", "Optimistic-lock ret
 BUSINESS_ERRORS = Counter("ledger_business_errors_total", "Refused requests", ["code"])
 IDEMPOTENT_REPLAYS = Counter("ledger_idempotent_replays_total", "Responses replayed from an idempotency key")
 RATE_LIMITED = Counter("ledger_rate_limited_total", "Requests refused by the rate limiter")
+OVERLOADED = Counter("ledger_overloaded_total", "Requests refused with 503 because no DB connection was free")
 RATE_LIMITER_ERRORS = Counter("ledger_rate_limiter_errors_total", "Rate limiter failed open (Redis error)")
 
 OUTBOX_PUBLISHED = Counter("ledger_outbox_published_total", "Outbox events fanned out to deliveries")

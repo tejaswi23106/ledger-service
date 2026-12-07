@@ -1,7 +1,11 @@
 // End-to-end load test of POST /v1/transfers at a FIXED arrival rate.
 //
-//   k6 run -e API_KEY=sk_... -e RATE=200 -e ACCOUNTS=50 bench/k6/transfers.js
-//   k6 run -e API_KEY=sk_... -e RATE=200 -e ACCOUNTS=1  bench/k6/transfers.js   # one hot account
+// 1. Raise the per-merchant rate limit, or the limiter will (correctly) refuse the load:
+//      RATE_LIMIT_CAPACITY=100000 RATE_LIMIT_REFILL_PER_SEC=100000 docker compose up -d api
+// 2. Run k6 on the compose network, so traffic doesn't go through Docker Desktop's port proxy:
+//      docker run --rm -i --network ledger-service_default grafana/k6 run \
+//        -e BASE_URL=http://api:8000 -e API_KEY=$KEY -e RATE=50 -e ACCOUNTS=50 - < bench/k6/transfers.js
+//    Repeat with RATE=25, 50, 100, 150 to find where latency starts climbing; ACCOUNTS=1 = one hot account.
 //
 // A fixed arrival rate (constant-arrival-rate) keeps sending requests on schedule even when the
 // server slows down, so queueing delay shows up in the latency numbers. A closed loop that waits
@@ -62,5 +66,5 @@ export default function (data) {
     from_account: data.sources[i], to_account: data.sinks[j], amount: 1, currency: 'INR' }),
     headers({ 'Idempotency-Key': `k6-${__VU}-${__ITER}-${Date.now()}` }));
   check(r, { 'created': (res) => res.status === 201 });
-  if (r.status !== 201) refused.add(1);
+  if (r.status !== 201) refused.add(1, { status: String(r.status) });  // 429 = rate limited, 503 = overloaded
 }
