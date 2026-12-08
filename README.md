@@ -172,7 +172,26 @@ raw values as production figures.*
   the primary-key index with a filter instead of the `(account_id, id)` index. A realistic many-account
   dataset is the next experiment, to confirm the composite index is used when it matters.
 
-API load tests (k6) are still to be run; see `bench/k6/transfers.js` for the setup.
+**End-to-end API load** (`bench/k6/transfers.js`; k6 on the compose network, fixed arrival rate, 60 s, one
+uvicorn process, rate limiter raised for the test, nothing else running on the machine)
+
+| Load | Transfers succeeded | Errors | p50 | p95 / p99 | What happened |
+|---|---|---|---|---|---|
+| 50 req/s, 50 accounts | 2,965 / 2,965 | 0 | 13.9 ms | 1.67 s / 1.94 s | Steady at ~14 ms once warm; the tail comes from the first ~10 s after an API restart |
+| 100 req/s, 50 accounts | 4,218 (≈64/s sustained) | 0 | 5.2 s | 7.3 s / 7.5 s | Saturated: arrivals outpaced capacity, so requests queued; k6 dropped 1,783 it could not start |
+| 50 req/s, 1 hot account | 2,833 / 2,833 | 0 | 20.8 ms | 4.5 s / 7.2 s | Mostly fast, with queueing bursts; every transfer on one row lock is serialised |
+
+### What the load tests show
+
+- **Capacity on this setup is roughly 65–80 transfers/s** through the full stack (HTTP, auth, rate limiter,
+  idempotency key, locked transaction, outbox write, fsync'd commit). Below it, latency stays in milliseconds;
+  above it, latency climbs because requests queue, the textbook behaviour of a saturated server.
+- **No request failed in any run**, including at 2x capacity: requests waited instead of erroring, and money
+  was never double-moved (reconciliation stayed clean).
+- **A single hot account runs close to its limit at 50 req/s**, because each transfer holds that account's
+  row lock until its commit is flushed to disk.
+- **Next experiment:** find the bottleneck (one Python process vs. database commits) with `docker stats`
+  during a saturated run, then measure the effect of more uvicorn workers.
 
 ## A bug found by load testing
 
